@@ -2,6 +2,8 @@
 
 一个可以自己部署的网页版「收邮件」客户端。**打开页面必须先登录**（账号直接复用 wj 站点的 `users.json`，bcrypt 校验），登录后才能连接邮箱。输入邮箱地址就能连上，Outlook 走官方 **OAuth 2.0** 授权，QQ / 163 / Gmail 走 **授权码**（和 Foxmail 是同一个方案）。凭据加密存在你自己的服务器上，随时可一键断开删除。
 
+线上地址：<https://myzlm.github.io/email/>（纯静态页，登录与邮件接口走 wj 服务器，见[部署到 GitHub Pages](#部署到-github-pages纯静态浏览器直接打开)）
+
 > 只收不发：本服务通过 IMAP **只读**拉取收件箱，不会替你发送邮件。使用前请务必阅读 [DISCLAIMER.md](DISCLAIMER.md)（页面里也有同一份免责声明，必须勾选同意才能连接）。
 
 ## 功能
@@ -33,6 +35,36 @@ npm start        # 默认 http://localhost:3000
 ```
 
 打开页面 → 用 **wj 站点的账号密码**登录 → 勾选同意免责声明 → 连接邮箱。
+
+## 部署到 GitHub Pages（纯静态，浏览器直接打开）
+
+仓库根目录的 `index.html` 就是首页，不需要任何构建步骤：
+
+1. 仓库 **Settings → Pages** → Source 选 *Deploy from a branch*，分支 `main`、目录 `/ (root)`
+2. 编辑 `config.js`，把 `REMOTE` 改成你的 wj 服务器地址（**必须 https**，跨站 cookie 要 Secure）
+3. 访问 `https://<用户名>.github.io/email/`
+
+纯静态托管没有后端，所以登录和邮件接口全部指向 wj：
+
+| 用途 | 请求 |
+| --- | --- |
+| 登录 | `POST {REMOTE}/api/login` |
+| 登录态 | `GET {REMOTE}/api/me` |
+| 退出 | `POST {REMOTE}/api/logout` |
+| 邮件 | `{REMOTE}/api/mail/*` |
+
+wj 侧需要的配置：
+
+```env
+# 允许 Pages 来源跨域（wj 的 .env）
+ALLOWED_ORIGINS=https://<用户名>.github.io
+```
+
+- wj 的 `mail/index.js` 已按 https 自动下发 `SameSite=None; Secure` 的会话 cookie，跨站请求才能带上
+- OAuth 授权完成后会跳回 `config.js` 所在的页面（`/oauth/start?return=` 参数）
+- 页面连不上后端时会把后端地址直接显示在登录框下方，方便排查隧道是否断了
+
+> 本地 `npm start` 时 `config.js` 会自动回落到同源接口，前后端一体，不需要改任何东西。
 
 ## 登录
 
@@ -128,8 +160,9 @@ MAIL_PUBLIC_URL=https://你的域名
 ## 目录
 
 ```
-server.js          独立运行入口（挂载登录门禁 + 页面）
-index.html         唯一页面：登录卡片 + 连接邮箱 + 收件箱
+server.js          自托管入口（可选）：挂载登录门禁 + 页面
+index.html         唯一页面：登录卡片 + 连接邮箱 + 收件箱（Pages 首页）
+config.js          部署配置：纯静态托管时指定 wj 后端地址
 mail/
   auth.js          登录门禁：读 users.json、bcrypt 校验、会话、限流
   index.js         路由（会话、连接、列表、正文、附件）

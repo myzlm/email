@@ -1,0 +1,20 @@
+{
+  "name": "moyun-mail",
+  "version": "1.0.0",
+  "private": true,
+  "description": "墨韵邮箱 · 自建 IMAP 只读收件箱（Outlook OAuth 2.0 / QQ 邮箱授权码）",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "dotenv": "^17.4.2",
+    "express": "^4.22.3",
+    "imapflow": "^2.12.2",
+    "mailparser": "^3.15.2",
+    "sanitize-html": "^2.18.2"
+  }
+}

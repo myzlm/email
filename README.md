@@ -1,11 +1,13 @@
 # 墨韵邮箱 · 自建 IMAP 收件箱
 
-一个可以自己部署的网页版「收邮件」客户端。输入邮箱地址就能连上，Outlook 走官方 **OAuth 2.0** 授权，QQ / 163 / Gmail 走 **授权码**（和 Foxmail 是同一个方案）。凭据加密存在你自己的服务器上，随时可一键断开删除。
+一个可以自己部署的网页版「收邮件」客户端。**打开页面必须先登录**（账号直接复用 wj 站点的 `users.json`，bcrypt 校验），登录后才能连接邮箱。输入邮箱地址就能连上，Outlook 走官方 **OAuth 2.0** 授权，QQ / 163 / Gmail 走 **授权码**（和 Foxmail 是同一个方案）。凭据加密存在你自己的服务器上，随时可一键断开删除。
 
 > 只收不发：本服务通过 IMAP **只读**拉取收件箱，不会替你发送邮件。使用前请务必阅读 [DISCLAIMER.md](DISCLAIMER.md)（页面里也有同一份免责声明，必须勾选同意才能连接）。
 
 ## 功能
 
+- **登录门禁**：根目录 `index.html` 就是唯一入口，未登录只见登录卡片；`/api/mail/*` 在服务端一律 401，绕过前端也没用
+- **账号复用**：直接读 wj 的 `users.json`（bcrypt 哈希），改密码、加用户都在 wj 那边操作，这里即时生效
 - **Outlook / Hotmail**：OAuth 2.0 授权码 + PKCE，跳微软官方登录页，全程不接触密码；访问令牌过期自动用 refresh_token 续期
 - **QQ 邮箱**：授权码（Foxmail 同款流程），页面内附获取步骤
 - **其他 IMAP**：163 / 126 / Gmail / iCloud / 自建邮件服务器，支持手填服务器与端口
@@ -24,10 +26,31 @@ npm install
 cp .env.example .env
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"   # 生成 MAIL_SECRET 填进 .env
 
+# 指定 wj 的账号文件（不填会自动找 ../wj/users.json 和 D:\wj\users.json）
+# WJ_USERS_FILE=D:\wj\users.json
+
 npm start        # 默认 http://localhost:3000
 ```
 
-打开页面 → 勾选同意免责声明 → 连接邮箱。
+打开页面 → 用 **wj 站点的账号密码**登录 → 勾选同意免责声明 → 连接邮箱。
+
+## 登录
+
+页面加载时先请求 `GET /api/auth/me`：
+
+- 已登录 → 直接进入连接邮箱 / 收件箱
+- 未登录 → 弹出登录卡片，账号密码就是 wj 那套（`users.json`，bcrypt `$2b$` 哈希）
+
+| 项 | 说明 |
+| --- | --- |
+| 账号源 | `WJ_USERS_FILE` 指向的 `users.json`，结构与 wj 完全一致，可直接共用一份文件 |
+| 会话 | 独立 Cookie `moyun.sid`（HttpOnly / SameSite=Lax），默认 12 小时，活跃自动续期 |
+| 落盘 | `maildata/auth-sessions.json`，重启服务不会掉登录 |
+| 限流 | 同一 IP + 用户名 3 分钟内最多 8 次，超出返回 429 |
+| 兜底 | 未登录访问任何 `/api/mail/*` 都是 `401 {code:"NO_LOGIN"}`，前端据此弹回登录卡片 |
+| 关闭 | `.env` 里 `APP_AUTH=false`（只建议本机调试用，公网别关） |
+
+> 账号只校验密码，不做角色限制——wj 里任何能登录的账号都能用这个收件箱。如果只想给部分人用，在 `mail/auth.js` 的 `verifyUser()` 里加一句角色判断即可。
 
 ## 配置 Outlook（OAuth 2.0）
 
@@ -67,6 +90,9 @@ MAIL_PUBLIC_URL=https://你的域名
 | --- | --- |
 | `PORT` | 监听端口，默认 3000 |
 | `MAIL_SECRET` | **必填**，凭据加密主密钥；更换后所有邮箱需重新授权 |
+| `WJ_USERS_FILE` | 登录账号文件（wj 的 `users.json`）；留空自动探测 |
+| `APP_AUTH` | `false` 关闭登录门禁，默认开启 |
+| `AUTH_TTL_MS` | 登录状态有效期，默认 12 小时 |
 | `MAIL_PUBLIC_URL` | 对外地址，用于拼接 OAuth 回调；留空按请求头推断 |
 | `MAIL_DATA_DIR` | 数据目录，默认 `./maildata` |
 | `MAIL_ENABLED` | `false` 可整体关闭邮件功能 |
@@ -79,7 +105,10 @@ MAIL_PUBLIC_URL=https://你的域名
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/mail/config` | 服务商列表与当前登录状态 |
+| GET | `/api/auth/me` | 当前登录用户；未登录返回 `{ user: null }` |
+| POST | `/api/auth/login` | 账号密码登录，成功后下发 `moyun.sid` |
+| POST | `/api/auth/logout` | 退出并清除会话 |
+| GET | `/api/mail/config` | 服务商列表与当前登录状态（需登录） |
 | POST | `/api/mail/connect` | 授权码方式连接邮箱 |
 | GET | `/api/mail/oauth/start` | 跳转 OAuth 授权页 |
 | GET | `/api/mail/oauth/callback` | OAuth 回调，换取令牌并建立会话 |
@@ -99,8 +128,10 @@ MAIL_PUBLIC_URL=https://你的域名
 ## 目录
 
 ```
-server.js          独立运行入口
+server.js          独立运行入口（挂载登录门禁 + 页面）
+index.html         唯一页面：登录卡片 + 连接邮箱 + 收件箱
 mail/
+  auth.js          登录门禁：读 users.json、bcrypt 校验、会话、限流
   index.js         路由（会话、连接、列表、正文、附件）
   config.js        .env 读取与主密钥
   crypt.js         AES-256-GCM
@@ -109,7 +140,6 @@ mail/
   oauth.js         OAuth 2.0 授权码 + PKCE
   imap.js          imapflow 收信 + 错误翻译
   html.js          邮件 HTML 净化与渲染
-public/mail.html   前端页面（含免责声明）
 ```
 
 ## 许可

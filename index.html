@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>墨韵 · 收件箱</title>
+<script src="config.js"></script>
 <meta name="robots" content="noindex, nofollow">
 <style>
 :root{
@@ -299,9 +300,62 @@ footer .spacer{flex:1}
   .reader-top{padding:12px 14px;gap:8px}
 }
 @media (min-width:861px){.back-btn{display:none !important}}
+
+/* ---------- 登录门禁 ---------- */
+#gate{
+  position:fixed;inset:0;z-index:300;display:flex;align-items:center;justify-content:center;padding:24px;
+  background:rgba(6,9,15,.82);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  animation:gateIn .25s ease both;
+}
+#gate[hidden]{display:none !important}
+@keyframes gateIn{from{opacity:0}to{opacity:1}}
+.gate-card{
+  width:100%;max-width:372px;padding:28px 26px 22px;border-radius:18px;
+  background:linear-gradient(180deg,rgba(24,32,48,.96),rgba(16,22,34,.98));
+  border:1px solid rgba(255,255,255,.09);
+  box-shadow:0 30px 80px rgba(0,0,0,.62),0 0 0 1px rgba(91,140,255,.06) inset;
+}
+.gate-brand{display:flex;align-items:center;gap:12px;margin-bottom:22px}
+.gate-brand .seal{width:40px;height:40px;border-radius:12px;font-size:18px}
+.gate-brand h2{font-size:16px;font-weight:650;letter-spacing:.2px}
+.gate-brand p{font-size:11.5px;color:var(--faint);margin-top:3px}
+.gate-card .field{margin-bottom:13px}
+.gate-card .btn{width:100%;margin-top:6px}
+.gate-err{
+  margin:2px 0 12px;padding:9px 12px;border-radius:9px;font-size:12.5px;line-height:1.5;
+  color:#ffb4b4;background:rgba(255,107,107,.1);border:1px solid rgba(255,107,107,.24);
+}
+.gate-note{margin-top:14px;text-align:center;font-size:11px;color:var(--faint);line-height:1.6}
+.gate-user{color:var(--dim);font-weight:600}
 </style>
 </head>
 <body>
+
+<!-- ============ 登录门禁（未登录时覆盖整页） ============ -->
+<div id="gate">
+  <form class="gate-card" id="gateForm" method="post" action="/api/auth/login">
+    <div class="gate-brand">
+      <div class="seal">墨</div>
+      <div>
+        <h2>墨韵 · 收件箱</h2>
+        <p>请使用站点账号登录后使用</p>
+      </div>
+    </div>
+    <div class="field">
+      <label for="gateUser">用户名</label>
+      <input class="inp" id="gateUser" name="username" type="text" autocomplete="username"
+             placeholder="wj 站点账号" spellcheck="false" required>
+    </div>
+    <div class="field">
+      <label for="gatePass">密码</label>
+      <input class="inp" id="gatePass" name="password" type="password" autocomplete="current-password"
+             placeholder="••••••••" required>
+    </div>
+    <div class="gate-err" id="gateErr" hidden></div>
+    <button class="btn" id="gateBtn" type="submit">登录</button>
+    <p class="gate-note" id="gateNote">账号与 wj 站点共用 · 登录状态保持 12 小时</p>
+  </form>
+</div>
 
 <header>
   <div class="brand">
@@ -324,6 +378,11 @@ footer .spacer{flex:1}
   <button class="hbtn" id="btnTerms">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 9v4m0 4h.01"/><path d="M10.3 3.9 2.4 17a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
     <span>免责声明</span>
+  </button>
+  <span class="chip" id="userChip" hidden title="当前登录账号"><i class="dot"></i><span></span></span>
+  <button class="hbtn" id="btnLogout" hidden title="退出登录">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
+    <span>退出</span>
   </button>
 </header>
 
@@ -535,8 +594,15 @@ footer .spacer{flex:1}
 <script>
 (function () {
   'use strict';
-  var API = '/api/mail';
-  var S = { config: null, account: null, provider: 'outlook', messages: [], current: null, agreed: false };
+  var MC = window.MOYUN_CONFIG || {};
+  var ORIGIN = String(MC.apiBase || '').replace(/\/+$/, '');   // 空字符串 = 同源自托管
+  var CROSS = !!ORIGIN;                                        // true = 纯静态托管（GitHub Pages）
+  var API = ORIGIN + '/api/mail';
+  var AUTH = ORIGIN + '/api/auth';
+  var LOGIN_URL = MC.loginPath || (CROSS ? ORIGIN + '/api/login' : AUTH + '/login');
+  var ME_URL = MC.mePath || (CROSS ? ORIGIN + '/api/me' : AUTH + '/me');
+  var LOGOUT_URL = MC.logoutPath || (CROSS ? ORIGIN + '/api/logout' : AUTH + '/logout');
+  var S = { config: null, account: null, provider: 'outlook', messages: [], current: null, agreed: false, user: null, ready: false };
 
   var $ = function (id) { return document.getElementById(id); };
   var el = {
@@ -548,7 +614,10 @@ footer .spacer{flex:1}
     rSubject: $('rSubject'), rFrom: $('rFrom'), rTo: $('rTo'), rDate: $('rDate'),
     attachments: $('attachments'), attList: $('attList'), btnImages: $('btnImages'),
     btnUnread: $('btnUnread'), btnReloadList: $('btnReloadList'),
-    termsModal: $('termsModal'), agree: $('agree'), btnConnect: $('btnConnect')
+    termsModal: $('termsModal'), agree: $('agree'), btnConnect: $('btnConnect'),
+    gate: $('gate'), gateForm: $('gateForm'), gateUser: $('gateUser'), gatePass: $('gatePass'),
+    gateErr: $('gateErr'), gateBtn: $('gateBtn'), gateNote: $('gateNote'),
+    userChip: $('userChip'), btnLogout: $('btnLogout')
   };
 
   // ---------- 工具 ----------
@@ -590,15 +659,26 @@ footer .spacer{flex:1}
     return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
   }
 
-  async function api(path, opt) {
+  // 统一请求：credentials=include 保证跨域托管（GitHub Pages）时也能带上 cookie
+  async function reqJson(url, opt) {
     opt = opt || {};
     opt.headers = Object.assign({ 'Accept': 'application/json' }, opt.headers || {});
     if (opt.body && typeof opt.body !== 'string') {
       opt.body = JSON.stringify(opt.body);
       opt.headers['Content-Type'] = 'application/json';
     }
-    opt.credentials = 'same-origin';
-    var res = await fetch(API + path, opt);
+    opt.credentials = 'include';
+    opt.mode = 'cors';
+    var res;
+    try {
+      res = await fetch(url, opt);
+    } catch (e) {
+      var ne = new Error(CROSS
+        ? '连不上后端 ' + ORIGIN + '，请确认服务已启动、地址可访问'
+        : '网络请求失败，请检查服务是否在运行');
+      ne.code = 'NETWORK';
+      throw ne;
+    }
     var data = null;
     try { data = await res.json(); } catch (_) {}
     if (!res.ok) {
@@ -609,6 +689,90 @@ footer .spacer{flex:1}
       throw err;
     }
     return data || {};
+  }
+
+  async function api(path, opt) {
+    try {
+      return await reqJson(API + path, opt);
+    } catch (e) {
+      // 登录态失效：回到登录卡片
+      if (e.status === 401 && e.code === 'NO_LOGIN') showGate('登录状态已失效，请重新登录');
+      throw e;
+    }
+  }
+
+  // ---------- 登录 ----------
+  function authApi(path, opt) {
+    return reqJson(AUTH + path, opt);
+  }
+
+  /** 兼容两种返回形状：自托管 { user: {...} } / wj { username, role } */
+  function pickUser(d) {
+    if (!d || typeof d !== 'object') return null;
+    if (d.user && typeof d.user === 'object') return d.user.username ? d.user : null;
+    if (d.username) return { username: d.username, role: d.role, mustChangePassword: !!d.mustChangePassword };
+    return null;
+  }
+
+  function showGate(msg) {
+    el.gate.hidden = false;
+    el.gateErr.hidden = !msg;
+    if (msg) el.gateErr.textContent = msg;
+    S.ready = false;
+    setTimeout(function () {
+      var f = document.activeElement;
+      if (!f || f === document.body || el.gate.contains(f) === false) el.gateUser.focus();
+    }, 60);
+  }
+
+  function hideGate() {
+    el.gate.hidden = true;
+    el.gateErr.hidden = true;
+    el.gatePass.value = '';
+  }
+
+  async function doLogin(ev) {
+    if (ev) ev.preventDefault();
+    var u = el.gateUser.value.trim();
+    var p = el.gatePass.value;
+    if (!u || !p) {
+      el.gateErr.hidden = false;
+      el.gateErr.textContent = '请输入用户名和密码';
+      return;
+    }
+    el.gateBtn.disabled = true;
+    var old = el.gateBtn.textContent;
+    el.gateBtn.innerHTML = '<span class="spin"></span>正在登录…';
+    try {
+      var r = await reqJson(LOGIN_URL, { method: 'POST', body: { username: u, password: p } });
+      enterApp(pickUser(r) || { username: u });
+    } catch (e) {
+      el.gateErr.hidden = false;
+      el.gateErr.textContent = e.message || '登录失败';
+      el.gatePass.select();
+    } finally {
+      el.gateBtn.disabled = false;
+      el.gateBtn.textContent = old;
+    }
+  }
+
+  function enterApp(user) {
+    S.user = user || null;
+    if (user && user.username) {
+      el.userChip.hidden = false;
+      el.userChip.querySelector('span').textContent = user.username;
+      el.userChip.title = '当前登录账号：' + user.username + '（' + (user.role || 'member') + '）';
+      el.btnLogout.hidden = false;
+    }
+    hideGate();
+    initMail();
+  }
+
+  async function doLogout() {
+    if (!confirm('确定退出登录吗？退出后需要重新输入账号密码。')) return;
+    try { await reqJson(LOGOUT_URL, { method: 'POST', body: {} }); } catch (_) {}
+    S.user = null;
+    location.reload();
   }
 
   // ---------- 视图切换 ----------
@@ -708,7 +872,8 @@ footer .spacer{flex:1}
   function startOauth() {
     if (!el.agree.checked) { toast('请先阅读并同意免责声明', 'err'); return; }
     var em = ($('msEmail').value || '').trim();
-    location.href = API + '/oauth/start?provider=outlook' + (em ? '&email=' + encodeURIComponent(em) : '');
+    location.href = API + '/oauth/start?provider=outlook' + (em ? '&email=' + encodeURIComponent(em) : '')
+      + (CROSS ? '&return=' + encodeURIComponent(location.origin + location.pathname) : '');
   }
   $('btnOauth').addEventListener('click', startOauth);
   $('msEmail').addEventListener('keydown', function (e) { if (e.key === 'Enter') startOauth(); });
@@ -720,7 +885,8 @@ footer .spacer{flex:1}
     histReplace();
   }
   function histReplace() {
-    try { history.replaceState({ v: 'inbox' }, '', '/mail'); } catch (_) {}
+    // 部署在子路径（如 /email/）时不能写死 /mail，保持当前地址不动
+    try { history.replaceState({ v: 'inbox' }, '', location.pathname + location.search); } catch (_) {}
   }
 
   async function loadMessages(first) {
@@ -866,7 +1032,9 @@ footer .spacer{flex:1}
   });
 
   // ---------- 初始化 ----------
-  async function init() {
+  async function initMail() {
+    if (S.ready) return;
+    S.ready = true;
     var qs = new URLSearchParams(location.search);
     if (qs.get('error')) toast(qs.get('error'), 'err');
     if (qs.get('connected')) { toast('授权成功，正在读取收件箱…'); }
@@ -880,6 +1048,7 @@ footer .spacer{flex:1}
 
     // 预设 IMAP 主机
     var dl = $('hostPresets');
+    dl.innerHTML = '';
     (S.config.presets || []).forEach(function (p) {
       var o = document.createElement('option');
       o.value = p.host; o.label = p.label;
@@ -908,7 +1077,24 @@ footer .spacer{flex:1}
     }
   }
 
-  init();
+  // ---------- 登录 / 退出 ----------
+  el.gateForm.addEventListener('submit', doLogin);
+  el.btnLogout.addEventListener('click', doLogout);
+
+  async function boot() {
+    showGate();  // 先挡住界面，确认登录态后再放行，避免内容闪现
+    if (CROSS) el.gateNote.textContent = (MC.accountNote || '账号与站点共用') + ' · 后端 ' + ORIGIN.replace(/^https?:\/\//, '');
+    try {
+      var me = await reqJson(ME_URL);
+      var u = pickUser(me);
+      if (u) { enterApp(u); return; }
+      showGate();
+    } catch (e) {
+      showGate(e.code === 'NETWORK' ? e.message : '无法连接登录服务：' + e.message);
+    }
+  }
+
+  boot();
 })();
 </script>
 </body>

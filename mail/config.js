@@ -51,6 +51,21 @@ const SECRET_IS_GENERATED = !(process.env.MAIL_SECRET || '').trim();
 // 没有显式配置时按请求头推断（x-forwarded-proto / host），方便隧道与内网调试
 const PUBLIC_URL = (process.env.MAIL_PUBLIC_URL || '').replace(/\/+$/, '');
 
+// ---- 登录账号源：直接复用 wj 项目的 users.json ----
+function resolveUsersFile() {
+  const explicit = (process.env.WJ_USERS_FILE || process.env.AUTH_USERS_FILE || '').trim();
+  if (explicit) return path.resolve(explicit);
+  const candidates = [
+    path.join(__dirname, '..', 'users.json'),           // 本仓库自带
+    path.join(__dirname, '..', '..', 'wj', 'users.json'),
+    'D:\\wj\\users.json'                                // 默认的 wj 工程位置
+  ];
+  for (const p of candidates) {
+    try { if (fs.existsSync(p)) return p; } catch (_) {}
+  }
+  return candidates[0];
+}
+
 const CFG = {
   enabled: process.env.MAIL_ENABLED !== 'false',
   dataDir: DATA_DIR,
@@ -67,6 +82,15 @@ const CFG = {
   maxMessageBytes: Number(process.env.MAIL_MAX_MESSAGE_BYTES || 20 * 1024 * 1024),
   maxAttachmentBytes: Number(process.env.MAIL_MAX_ATTACHMENT_BYTES || 25 * 1024 * 1024),
   imapTimeoutMs: Number(process.env.MAIL_IMAP_TIMEOUT_MS || 20000),
+  // ---- 登录门禁（复用 wj 账号体系：users.json + bcrypt） ----
+  auth: {
+    enabled: process.env.APP_AUTH !== 'false',
+    usersFile: resolveUsersFile(),
+    cookie: process.env.AUTH_COOKIE || 'moyun.sid',
+    ttlMs: Math.max(5 * 60 * 1000, Number(process.env.AUTH_TTL_MS || 12 * 3600 * 1000)),
+    maxAttempts: Math.max(3, Number(process.env.AUTH_MAX_ATTEMPTS || 8)),
+    windowMs: Math.max(30 * 1000, Number(process.env.AUTH_WINDOW_MS || 3 * 60 * 1000))
+  },
   // Microsoft OAuth2
   ms: {
     clientId: (process.env.MS_CLIENT_ID || process.env.MAIL_MS_CLIENT_ID || '').trim(),

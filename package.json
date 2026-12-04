@@ -11,6 +11,7 @@
     "node": ">=18"
   },
   "dependencies": {
+    "bcryptjs": "^3.0.3",
     "dotenv": "^17.4.2",
     "express": "^4.22.3",
     "imapflow": "^2.12.2",

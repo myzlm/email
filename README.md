@@ -10,6 +10,7 @@
 
 - **登录门禁**：根目录 `index.html` 就是唯一入口，未登录只见登录卡片；`/api/mail/*` 在服务端一律 401，绕过前端也没用
 - **账号复用**：直接读 wj 的 `users.json`（bcrypt 哈希），改密码、加用户都在 wj 那边操作，这里即时生效
+- **QQ 快捷登录**：登录卡片上多一个按钮，跳 QQ 互联授权，首次登录自动建号（见[QQ 快捷登录](#qq-快捷登录qq-互联)）
 - **Outlook / Hotmail**：OAuth 2.0 授权码 + PKCE，跳微软官方登录页，全程不接触密码；访问令牌过期自动用 refresh_token 续期
 - **QQ 邮箱**：授权码（Foxmail 同款流程），页面内附获取步骤
 - **其他 IMAP**：163 / 126 / Gmail / iCloud / 自建邮件服务器，支持手填服务器与端口
@@ -83,6 +84,35 @@ ALLOWED_ORIGINS=https://<用户名>.github.io
 | 关闭 | `.env` 里 `APP_AUTH=false`（只建议本机调试用，公网别关） |
 
 > 账号只校验密码，不做角色限制——wj 里任何能登录的账号都能用这个收件箱。如果只想给部分人用，在 `mail/auth.js` 的 `verifyUser()` 里加一句角色判断即可。
+
+## QQ 快捷登录（QQ 互联）
+
+登录卡片上「登录」按钮下面有一个 **QQ 快捷登录**，点一下就走 QQ 互联授权，不用输账号密码。登录成功后是一个固定的本站账号（`qq_` + openid 哈希前 12 位），首次登录会自动建号，角色是 `member`。
+
+整套流程都在 wj 侧（`D:\wj\qqlogin.js`，已挂到 `server.js` 的 `/api/auth/qq/*`），Pages 只负责跳转：
+
+```
+点击按钮 → {REMOTE}/api/auth/qq/start?return=<当前页>
+        → 302 到 graph.qq.com 授权页
+        → 回调 {REMOTE}/api/auth/qq/callback?code&state
+        → 换 token、取 openid、建号/复用、写 session
+        → 302 回 <当前页>?qq=1 → 前端再查一次 /api/me 直接进站
+```
+
+在 wj 的 `.env` 里填三个值就能启用（改完重启 wj）：
+
+| 变量 | 说明 |
+| --- | --- |
+| `QQ_APP_ID` | [QQ 互联](https://connect.qq.com) → 网站应用 → APP ID |
+| `QQ_APP_KEY` | 同上，APP Key（只在服务端用，不会下发到浏览器） |
+| `QQ_REDIRECT_URI` | 可选。默认 `https://<当前域名>/api/auth/qq/callback`，必须与后台「回调地址」完全一致 |
+
+要点：
+
+- **回调地址必须是已备案的 https 域名**，QQ 互联只接受注册过的域名，`myzlm.github.io` 这种第三方域名过不了审核。所以实际部署时用你的隧道域名（如 `*.serveousercontent.com` 也是别人的域名，同样过不了）——最稳的是一个自己的备案域名。
+- 配置没填时按钮照样显示，点了会回到登录页并提示「QQ 登录未配置」，不会白屏。
+- 绑定关系落在 `D:\wj\qq-bindings.json`（openid → 用户名、昵称、头像、最后登录时间）；删掉这个文件相当于解绑，下次登录会重新建号。
+- **QQ 互联只提供身份，不给邮件权限**：拿不到 IMAP 授权，所以登录进来之后，收 QQ 邮箱仍然要走「QQ 邮箱」标签页的 16 位授权码。这是腾讯的限制，不是这里没做。
 
 ## 配置 Outlook（OAuth 2.0）
 
